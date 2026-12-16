@@ -1,0 +1,58 @@
+name: Go
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Create test go.mod
+        run: |
+          mkdir -p "$RUNNER_TEMP/test"
+          cat > "$RUNNER_TEMP/test/go.mod" <<'EOF'
+          module example.com/test
+
+          go 1.26.0
+
+          require (
+          	go.mau.fi/util v0.9.3
+          	maunium.net/go/mautrix v0.33.1-0.20261215162637-300ce84b32d2
+          )
+          EOF
+
+      - name: Run action on a pinned non-default-branch commit
+        id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          files: ${{ runner.temp }}/test/go.mod
+          only-default-branch: "false"
+
+      - name: Expect failure
+        if: steps.bad.outcome != 'failure'
+        run: |
+          echo "The action should have failed"
+          exit 1
+
+      - name: Run action on this repository
+        uses: ./
+        with:
+          only-default-branch: "false"

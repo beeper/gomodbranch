@@ -1,0 +1,68 @@
+name: Go module default branch check
+description: Fail when go.mod dependencies are pinned to commits that aren't on the dependency's default branch
+
+inputs:
+  files:
+    description: go.mod files to check, one per line
+    default: go.mod
+  modules:
+    description: >-
+      Extra direct dependencies to check, one module path or path.Match pattern per line.
+      maunium.net/go/mautrix and go.mau.fi/util are always checked.
+    default: ""
+  branches:
+    description: Expected branch overrides, one module=branch per line
+    default: ""
+  token:
+    description: GitHub token used to look up dependency repositories. Needs read access to private dependencies.
+    default: ${{ github.token }}
+  only-default-branch:
+    description: On pull_request events, only check pull requests into the repository's default branch
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Check whether to run
+      id: gate
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_REF: ${{ github.base_ref }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        ONLY_DEFAULT_BRANCH: ${{ inputs.only-default-branch }}
+      run: |
+        if [[ "$ONLY_DEFAULT_BRANCH" == "true" && "$EVENT_NAME" == pull_request* && "$BASE_REF" != "$DEFAULT_BRANCH" ]]; then
+          echo "Pull request targets $BASE_REF, not $DEFAULT_BRANCH, skipping"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Set up Go
+      if: steps.gate.outputs.skip != 'true'
+      uses: actions/setup-go@v6
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+
+    - name: Build gomodbranch
+      if: steps.gate.outputs.skip != 'true'
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        GOTOOLCHAIN: local
+      run: go build -o "$RUNNER_TEMP/gomodbranch" .
+
+    - name: Check dependencies
+      if: steps.gate.outputs.skip != 'true'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        INPUT_FILES: ${{ inputs.files }}
+        INPUT_MODULES: ${{ inputs.modules }}
+        INPUT_BRANCHES: ${{ inputs.branches }}
+      run: |
+        args=()
+        while read -r m; do [[ -n "$m" ]] && args+=(-module "$m"); done <<< "$INPUT_MODULES"
+        while read -r b; do [[ -n "$b" ]] && args+=(-branch "$b"); done <<< "$INPUT_BRANCHES"
+        while read -r f; do [[ -n "$f" ]] && args+=("$f"); done <<< "$INPUT_FILES"
+        "$RUNNER_TEMP/gomodbranch" "${args[@]}"
