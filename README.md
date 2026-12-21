@@ -4,6 +4,8 @@ A GitHub Action that fails when a `go.mod` dependency is pinned to a pseudo-vers
 
 Tagged versions and local path replacements are accepted. `maunium.net/go/mautrix` and `go.mau.fi/util` are always checked, including as indirect dependencies. Errors are reported as annotations on the `go.mod` line.
 
+`replace` directives are checked against the replacement's repository and default branch. A replaced dependency is checked when either the original or the replacement path matches `modules`, even if it's indirect, so `github.com/beeper/*` covers forks like `github.com/slack-go/slack => github.com/beeper/slackgo`, which are expected on beeper/slackgo's default branch (`beeper`).
+
 ## Usage
 
 ```yaml

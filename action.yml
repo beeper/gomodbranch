@@ -8,6 +8,7 @@ inputs:
   modules:
     description: >-
       Extra direct dependencies to check, one module path or path.Match pattern per line.
+      Replaced dependencies are checked when either the original or the replacement path matches, even if indirect.
       maunium.net/go/mautrix and go.mau.fi/util are always checked.
     default: ""
   branches:

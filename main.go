@@ -135,17 +135,23 @@ func (c *checker) checkFile(file string) ([]problem, error) {
 	}
 	for _, req := range mf.Require {
 		mod := req.Mod
-		if !c.shouldCheck(mod.Path, req.Indirect) || isSubmodule(mainModule, mod.Path) {
+		if isSubmodule(mainModule, mod.Path) {
 			continue
 		}
 		line := req.Syntax.Start.Line
 		branchKey := mod.Path
 		if r, ok := replaces[mod.Path]; ok && (r.Old.Version == "" || r.Old.Version == mod.Version) {
-			line = r.Syntax.Start.Line
 			if modfile.IsDirectoryPath(r.New.Path) {
 				continue
 			}
+			// A replacement is an explicit choice even for indirect dependencies, so match patterns against both paths
+			if !c.shouldCheck(mod.Path, false) && !c.shouldCheck(r.New.Path, false) {
+				continue
+			}
+			line = r.Syntax.Start.Line
 			mod = r.New
+		} else if !c.shouldCheck(mod.Path, req.Indirect) {
+			continue
 		}
 		if !module.IsPseudoVersion(mod.Version) {
 			continue
@@ -175,7 +181,11 @@ func (c *checker) checkFile(file string) ([]problem, error) {
 		if err != nil {
 			add(line, "Couldn't check whether %s@%s is on %s: %v", repo, rev, branch, err)
 		} else if !onBranch {
-			add(line, "%s is pinned to commit %s, which isn't on the %s branch of %s. Merge the dependency change first and point to a commit on %s.", mod.Path, rev, branch, repo, branch)
+			subject := mod.Path + " is pinned"
+			if branchKey != mod.Path {
+				subject = fmt.Sprintf("%s is replaced with %s", branchKey, mod.Path)
+			}
+			add(line, "%s at commit %s, which isn't on the %s branch of %s. Merge the dependency change first and point to a commit on %s.", subject, rev, branch, repo, branch)
 		}
 	}
 	return problems, nil

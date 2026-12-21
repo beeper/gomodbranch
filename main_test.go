@@ -1,6 +1,11 @@
 package main
 
 import (
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -64,5 +69,65 @@ func TestIsSubmodule(t *testing.T) {
 	}
 	if isSubmodule("github.com/beeper/megabridge", "github.com/beeper/megabridge-x") {
 		t.Error("prefix without slash isn't a submodule")
+	}
+}
+
+type stubTransport map[string]string
+
+func (s stubTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	body, ok := s[req.URL.Path]
+	status := http.StatusOK
+	if !ok {
+		status, body = http.StatusNotFound, `{"message":"Not Found"}`
+	}
+	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: req}, nil
+}
+
+func TestCheckReplacedFork(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "go.mod")
+	err := os.WriteFile(file, []byte(`module example.com/test
+
+go 1.26.0
+
+require (
+	github.com/bwmarrin/discordgo v0.27.0 // indirect
+	github.com/slack-go/slack v0.24.0 // indirect
+	github.com/imroc/req/v3 v3.0.0 // indirect
+)
+
+replace (
+	github.com/bwmarrin/discordgo => github.com/beeper/discordgo v0.0.0-20261126143814-70c4d319d690
+	github.com/slack-go/slack => github.com/beeper/slackgo v0.0.0-20261127154323-dab94d3c103a
+	github.com/imroc/req/v3 => ../req
+)
+`), 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &checker{
+		modules: []string{"github.com/beeper/*"},
+		client: &http.Client{Transport: stubTransport{
+			"/repos/beeper/discordgo":                               `{"default_branch":"beeper"}`,
+			"/repos/beeper/slackgo":                                 `{"default_branch":"beeper"}`,
+			"/repos/beeper/discordgo/compare/beeper...70c4d319d690": `{"status":"behind"}`,
+			"/repos/beeper/slackgo/compare/beeper...dab94d3c103a":   `{"status":"diverged"}`,
+		}},
+		branches:     map[string]string{},
+		repoCache:    map[string]string{},
+		branchCache:  map[string]string{},
+		compareCache: map[string]bool{},
+	}
+	problems, err := c.checkFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 1 || problems[0].line != 13 || !strings.Contains(problems[0].msg, "isn't on the beeper branch of beeper/slackgo") {
+		t.Fatalf("unexpected problems: %+v", problems)
+	}
+
+	c.modules = nil
+	if problems, _ = c.checkFile(file); len(problems) != 0 {
+		t.Fatalf("forks shouldn't be checked without a matching pattern: %+v", problems)
 	}
 }
